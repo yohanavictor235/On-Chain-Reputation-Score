@@ -6,6 +6,9 @@
 (define-constant ERR_INSUFFICIENT_STAKE (err u104))
 (define-constant ERR_INVALID_CATEGORY (err u105))
 (define-constant ERR_USER_NOT_FOUND (err u106))
+(define-constant MAX_STREAK_BONUS u500)
+(define-constant STREAK_DECAY_DAYS u7)
+(define-constant CONSISTENCY_THRESHOLD u3)
 
 (define-constant MIN_STAKE u1000000)
 (define-constant MAX_SCORE u100)
@@ -300,4 +303,108 @@
 
 (define-read-only (get-category-weight (category (string-ascii 20)))
   (default-to u25 (map-get? category-weights category))
+)
+
+
+(define-map user-streaks
+  principal
+  {
+    current-streak: uint,
+    longest-streak: uint,
+    last-activity-day: uint,
+    consistency-score: uint,
+    streak-rewards-claimed: uint
+  }
+)
+
+(define-public (update-user-streak (user principal))
+  (let
+    (
+      (current-day (/ stacks-block-height u144))
+      (existing-streak (default-to 
+        { current-streak: u0, longest-streak: u0, last-activity-day: u0, 
+          consistency-score: u0, streak-rewards-claimed: u0 } 
+        (map-get? user-streaks user)))
+      (days-since-last (- current-day (get last-activity-day existing-streak)))
+      (new-streak (if (<= days-since-last u1) 
+                    (+ (get current-streak existing-streak) u1) 
+                    (if (<= days-since-last STREAK_DECAY_DAYS) 
+                      (get current-streak existing-streak) 
+                      u1)))
+      (new-longest (if (> new-streak (get longest-streak existing-streak)) 
+                     new-streak 
+                     (get longest-streak existing-streak)))
+      (new-consistency (calculate-consistency-score new-streak (get consistency-score existing-streak)))
+    )
+    
+    (map-set user-streaks user {
+      current-streak: new-streak,
+      longest-streak: new-longest,
+      last-activity-day: current-day,
+      consistency-score: new-consistency,
+      streak-rewards-claimed: (get streak-rewards-claimed existing-streak)
+    })
+    (ok new-streak)
+  )
+)
+
+(define-public (claim-streak-rewards)
+  (let
+    (
+      (caller tx-sender)
+      (user-streak (unwrap! (map-get? user-streaks caller) ERR_USER_NOT_FOUND))
+      (streak-bonus (calculate-streak-bonus (get current-streak user-streak)))
+      (consistency-bonus (calculate-consistency-bonus (get consistency-score user-streak)))
+      (total-reward (+ streak-bonus consistency-bonus))
+    )
+    
+    (asserts! (> total-reward u0) ERR_INSUFFICIENT_STAKE)
+    (asserts! (>= (var-get reward-pool) total-reward) ERR_INSUFFICIENT_STAKE)
+    
+    (try! (as-contract (stx-transfer? total-reward tx-sender caller)))
+    (var-set reward-pool (- (var-get reward-pool) total-reward))
+    
+    (map-set user-streaks caller (merge user-streak {
+      streak-rewards-claimed: (+ (get streak-rewards-claimed user-streak) total-reward)
+    }))
+    
+    (ok total-reward)
+  )
+)
+
+(define-private (calculate-streak-bonus (streak uint))
+  (if (>= streak u30) 
+    MAX_STREAK_BONUS
+    (if (>= streak u7) 
+      (* streak u10)
+      (* streak u5)))
+)
+
+(define-private (calculate-consistency-bonus (consistency uint))
+  (if (>= consistency u10) 
+    u300
+    (* consistency u20))
+)
+
+(define-private (calculate-consistency-score (current-streak uint) (previous-consistency uint))
+  (if (>= current-streak CONSISTENCY_THRESHOLD)
+    (+ previous-consistency u1)
+    (if (> previous-consistency u0) 
+      (- previous-consistency u1) 
+      u0))
+)
+
+(define-read-only (get-user-streak (user principal))
+  (map-get? user-streaks user)
+)
+
+(define-read-only (get-streak-multiplier (user principal))
+  (let
+    (
+      (streak-data (map-get? user-streaks user))
+    )
+    (match streak-data
+      streak-info (+ u100 (/ (get current-streak streak-info) u10))
+      u100)
+  )
 )
