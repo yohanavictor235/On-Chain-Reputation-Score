@@ -10,6 +10,21 @@
 (define-constant STREAK_DECAY_DAYS u7)
 (define-constant CONSISTENCY_THRESHOLD u3)
 
+(define-constant BADGE_FIRST_RATING u1)
+(define-constant BADGE_CATEGORY_EXPERT u2)
+(define-constant BADGE_STREAK_WARRIOR u3)
+(define-constant BADGE_HIGH_STAKER u4)
+(define-constant BADGE_COMMUNITY_LEADER u5)
+(define-constant BADGE_PERFECT_SCORE u6)
+(define-constant BADGE_VETERAN u7)
+(define-constant BADGE_MENTOR u8)
+
+(define-constant EXPERT_THRESHOLD u90)
+(define-constant HIGH_STAKE_THRESHOLD u5000000)
+(define-constant LEADER_RATING_COUNT u100)
+(define-constant VETERAN_DAYS u365)
+(define-constant MENTOR_RATINGS_GIVEN u50)
+
 (define-constant MIN_STAKE u1000000)
 (define-constant MAX_SCORE u100)
 (define-constant DECAY_RATE u5)
@@ -407,4 +422,138 @@
       streak-info (+ u100 (/ (get current-streak streak-info) u10))
       u100)
   )
+)
+
+
+(define-map user-badges
+  { user: principal, badge-id: uint }
+  {
+    earned-at: uint,
+    badge-tier: uint
+  }
+)
+
+(define-map badge-definitions
+  uint
+  {
+    name: (string-ascii 30),
+    description: (string-ascii 100),
+    tier: uint
+  }
+)
+
+(define-public (initialize-badges)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    
+    (map-set badge-definitions BADGE_FIRST_RATING {
+      name: "First Steps",
+      description: "Received your first rating",
+      tier: u1
+    })
+    (map-set badge-definitions BADGE_CATEGORY_EXPERT {
+      name: "Category Expert", 
+      description: "Achieved 90+ score in any category",
+      tier: u3
+    })
+    (map-set badge-definitions BADGE_STREAK_WARRIOR {
+      name: "Streak Warrior",
+      description: "Maintained 30+ day activity streak", 
+      tier: u2
+    })
+    (map-set badge-definitions BADGE_HIGH_STAKER {
+      name: "High Roller",
+      description: "Staked 5+ STX tokens",
+      tier: u2
+    })
+    (map-set badge-definitions BADGE_COMMUNITY_LEADER {
+      name: "Community Leader",
+      description: "Received 100+ total ratings",
+      tier: u4
+    })
+    (map-set badge-definitions BADGE_PERFECT_SCORE {
+      name: "Perfectionist", 
+      description: "Achieved perfect 100 score",
+      tier: u5
+    })
+    (map-set badge-definitions BADGE_VETERAN {
+      name: "Platform Veteran",
+      description: "Active for 365+ days",
+      tier: u3
+    })
+    (map-set badge-definitions BADGE_MENTOR {
+      name: "Mentor",
+      description: "Given 50+ ratings to others",
+      tier: u4
+    })
+    (ok true)
+  )
+)
+
+(define-public (check-and-award-badges (user principal))
+  (let
+    (
+      (user-profile (unwrap! (map-get? user-profiles user) ERR_USER_NOT_FOUND))
+      (streak-data (map-get? user-streaks user))
+      (current-block stacks-block-height)
+    )
+    
+    (if (>= (get rating-count user-profile) u1)
+      (begin (unwrap-panic (award-badge user BADGE_FIRST_RATING u1)) true) true)
+    
+    (if (>= (get stake-amount user-profile) HIGH_STAKE_THRESHOLD)
+      (begin (unwrap-panic (award-badge user BADGE_HIGH_STAKER u2)) true) true)
+    
+    (if (>= (get rating-count user-profile) LEADER_RATING_COUNT)
+      (begin (unwrap-panic (award-badge user BADGE_COMMUNITY_LEADER u4)) true) true)
+    
+    (if (>= (get total-score user-profile) u100)
+      (begin (unwrap-panic (award-badge user BADGE_PERFECT_SCORE u5)) true) true)
+    
+    (match streak-data
+      streak-info (if (>= (get current-streak streak-info) u30)
+                    (begin (unwrap-panic (award-badge user BADGE_STREAK_WARRIOR u2)) true) true)
+      true)
+    
+    (ok true)
+  )
+)
+
+(define-private (award-badge (user principal) (badge-id uint) (tier uint))
+  (let
+    (
+      (badge-key { user: user, badge-id: badge-id })
+      (existing-badge (map-get? user-badges badge-key))
+    )
+    
+    (if (is-none existing-badge)
+      (begin
+        (map-set user-badges badge-key {
+          earned-at: stacks-block-height,
+          badge-tier: tier
+        })
+        (ok true)
+      )
+      (ok false)
+    )
+  )
+)
+
+(define-read-only (has-badge (user principal) (badge-id uint))
+  (is-some (map-get? user-badges { user: user, badge-id: badge-id }))
+)
+
+(define-read-only (get-badge-info (badge-id uint))
+  (map-get? badge-definitions badge-id)
+)
+
+(define-read-only (get-user-badge-count (user principal))
+  (+ (if (has-badge user BADGE_FIRST_RATING) u1 u0)
+     (if (has-badge user BADGE_CATEGORY_EXPERT) u1 u0)
+     (if (has-badge user BADGE_STREAK_WARRIOR) u1 u0)
+     (if (has-badge user BADGE_HIGH_STAKER) u1 u0)
+     (if (has-badge user BADGE_COMMUNITY_LEADER) u1 u0)
+     (if (has-badge user BADGE_PERFECT_SCORE) u1 u0)
+     (if (has-badge user BADGE_VETERAN) u1 u0)
+     (if (has-badge user BADGE_MENTOR) u1 u0))
 )
