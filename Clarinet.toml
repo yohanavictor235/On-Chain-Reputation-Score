@@ -18,7 +18,10 @@ epoch = 3.1
 path = 'contracts/delegation-tracker.clar'
 clarity_version = 3
 epoch = 3.1
-
+[contracts.reputation-decay]
+path = 'contracts/reputation-decay.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
